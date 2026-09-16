@@ -1,0 +1,16 @@
+ARG CADDY_VERSION=2.11.4
+ARG CLOUDFLARE_VERSION=0.2.4
+
+ARG CADDY_BUILDER_IMAGE=caddy:2.11.4-builder@sha256:403d237d0bb16d2e62b1f93ca9ebb4953ecbb78aee5986765713a39f9263a5b4
+ARG CADDY_RUNTIME_IMAGE=caddy:2.11.4@sha256:13ba145cba2f3e28fa801994876e4c086d1b95d5aa2a520a734765ffb6b12017
+
+FROM ${CADDY_BUILDER_IMAGE} AS builder
+
+ARG CLOUDFLARE_VERSION
+
+RUN xcaddy build \
+    --with github.com/caddy-dns/cloudflare@v${CLOUDFLARE_VERSION}
+
+FROM ${CADDY_RUNTIME_IMAGE}
+
+COPY --from=builder /usr/bin/caddy /usr/bin/caddy
