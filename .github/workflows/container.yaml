@@ -19,36 +19,50 @@ env:
 
 jobs:
   validate:
-    name: Validate amd64 image
+    name: Validate ${{ matrix.platform }}
     runs-on: ubuntu-latest
 
     permissions:
       contents: read
 
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            image_tag: amd64
+          - platform: linux/arm64
+            image_tag: arm64
+
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
 
       - name: Build image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          platforms: linux/amd64
+          platforms: ${{ matrix.platform }}
           load: true
           push: false
-          tags: caddy-cloudflare:test
+          tags: caddy-cloudflare:test-${{ matrix.image_tag }}
 
       - name: Verify Caddy version
+        env:
+          TEST_IMAGE: caddy-cloudflare:test-${{ matrix.image_tag }}
         run: |
           set -euo pipefail
 
           actual="$(
             docker run --rm \
               --entrypoint caddy \
-              caddy-cloudflare:test \
+              "$TEST_IMAGE" \
               version |
             awk '{print $1}'
           )"
@@ -56,32 +70,46 @@ jobs:
           test "$actual" = "v${CADDY_VERSION}"
 
       - name: Verify Cloudflare module
+        env:
+          TEST_IMAGE: caddy-cloudflare:test-${{ matrix.image_tag }}
         run: |
           set -euo pipefail
 
           docker run --rm \
             --entrypoint caddy \
-            caddy-cloudflare:test \
+            "$TEST_IMAGE" \
             list-modules |
             grep -Fx 'dns.providers.cloudflare'
 
       - name: Verify build dependencies
+        env:
+          TEST_IMAGE: caddy-cloudflare:test-${{ matrix.image_tag }}
         run: |
           set -euo pipefail
 
           docker run --rm \
             --entrypoint caddy \
-            caddy-cloudflare:test \
+            "$TEST_IMAGE" \
             build-info \
             > /tmp/build-info
 
-          grep -F \
-            "github.com/caddyserver/caddy/v2 v${CADDY_VERSION} " \
-            /tmp/build-info
+          awk -v expected="v${CADDY_VERSION}" '
+            $1 == "dep" &&
+            $2 == "github.com/caddyserver/caddy/v2" &&
+            $3 == expected {
+              found = 1
+            }
+            END { exit !found }
+          ' /tmp/build-info
 
-          grep -F \
-            "github.com/caddy-dns/cloudflare v${CLOUDFLARE_VERSION} " \
-            /tmp/build-info
+          awk -v expected="v${CLOUDFLARE_VERSION}" '
+            $1 == "dep" &&
+            $2 == "github.com/caddy-dns/cloudflare" &&
+            $3 == expected {
+              found = 1
+            }
+            END { exit !found }
+          ' /tmp/build-info
 
   publish:
     name: Publish multi-platform image
@@ -97,16 +125,16 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
 
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -119,7 +147,6 @@ jobs:
           set -euo pipefail
 
           release_tag="${GITHUB_REF_NAME#v}"
-
           expected="${CADDY_VERSION}-cloudflare${CLOUDFLARE_VERSION}"
 
           if [ "$release_tag" != "$expected" ]; then
@@ -130,7 +157,7 @@ jobs:
           echo "tag=${IMAGE_NAME}:${release_tag}" >> "$GITHUB_OUTPUT"
 
       - name: Build and publish
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
